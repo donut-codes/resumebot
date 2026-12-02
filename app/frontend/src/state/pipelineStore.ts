@@ -100,6 +100,44 @@ export interface PipelineState {
   launch: ApplyGo | null;
   /** The target role the lanes are narrowed to (#/board?role=<id>), and its name; null for every role. */
   targetRole: { id: string; name: string | null } | null;
+  /** The employers whose roles the lanes leave out, by name as the cards write it (`BoardCard.company`); empty for every
+   * employer. Favorites and a search show every employer all the same. */
+  hiddenEmployers: string[];
+}
+
+/** Where the hidden employers are kept between visits: this browser, since it is how the owner looks at the list and no
+ * fact about a role. */
+export interface KeptEmployers {
+  read: () => string[];
+  write: (names: string[]) => void;
+}
+
+const HIDDEN_KEY = "resumebot.pipeline.hiddenEmployers";
+
+/** The browser's own storage; a browser that gives none (or refuses) keeps nothing, and the filter lasts the visit. */
+export const browserKept: KeptEmployers = {
+  read: () => {
+    try {
+      const said: unknown = JSON.parse(globalThis.localStorage?.getItem(HIDDEN_KEY) ?? "[]");
+      return Array.isArray(said) ? said.filter((x): x is string => typeof x === "string" && x !== "") : [];
+    } catch {
+      return [];
+    }
+  },
+  write: (names) => {
+    try {
+      if (names.length) globalThis.localStorage?.setItem(HIDDEN_KEY, JSON.stringify(names));
+      else globalThis.localStorage?.removeItem(HIDDEN_KEY);
+    } catch {
+      // Nothing to keep it in: it lasts the visit.
+    }
+  },
+};
+
+/** The lanes hold only some of the roles (one target role's, or every employer's but the hidden ones'): the server's
+ * counts, which are every role's, are not theirs. */
+export function isNarrowed(s: Pick<PipelineState, "targetRole" | "hiddenEmployers">): boolean {
+  return !!s.targetRole || s.hiddenEmployers.length > 0;
 }
 
 export function laneOf(status: string): string {
@@ -111,7 +149,7 @@ function rank(c: BoardCard): number {
   return c.score ?? c.fit_pct ?? -1;
 }
 
-function initialState(): PipelineState {
+function initialState(hiddenEmployers: string[]): PipelineState {
   return {
     status: "idle",
     error: null,
@@ -126,6 +164,7 @@ function initialState(): PipelineState {
     details: {},
     launch: null,
     targetRole: null,
+    hiddenEmployers,
   };
 }
 
@@ -136,10 +175,11 @@ function cardOf<T extends BoardCard>(answer: T & { counts?: LaneCounts }): Board
   return card as BoardCard;
 }
 
-export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLive } = {}) {
+export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLive; kept?: KeptEmployers } = {}) {
   const api = opts.api ?? defaultApi;
   const openLive = opts.openLive ?? topicsOf(PIPELINE_TOPICS);
-  const core = createState(initialState());
+  const kept = opts.kept ?? browserKept;
+  const core = createState(initialState(kept.read()));
   const set = core.set;
   // The state as it stands, read where the old code read its own variable.
   const current = () => core.getState();
@@ -246,6 +286,15 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
 
   // --- loading ----------------------------------------------------------------------------------------------------
 
+  /** Reads the board (or one column of it, or one page of one) as the lanes are narrowed now: to the target role, and
+   * without the hidden employers. */
+  function readBoard(column?: string, page?: number): Promise<Board> {
+    const role = current().targetRole?.id;
+    const without = current().hiddenEmployers;
+    if (without.length) return api.board(column, role, undefined, undefined, page, without);
+    return column === undefined ? api.board(undefined, role) : api.board(column, role, undefined, undefined, page);
+  }
+
   function lanesFrom(board: Board): Record<string, Lane> {
     const lanes: Record<string, Lane> = {};
     for (const c of board.columns) {
@@ -275,12 +324,11 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
     if (current().status !== "ready") set({ status: "loading", error: null });
     const wanted = [...wantedGroups];
     try {
-      const role = current().targetRole?.id;
       const [board, favorites, groups] = await Promise.all([
-        api.board(undefined, role),
+        readBoard(),
         api.favorites(),
         // A group that cannot be read now does not stop the board: it keeps the list it had.
-        Promise.all(wanted.map((key) => api.board(key, role, undefined, undefined, 1).catch(() => null))),
+        Promise.all(wanted.map((key) => readBoard(key, 1).catch(() => null))),
       ]);
       if (seq !== loadSeq) return;
       const lanes = lanesFrom(board);
@@ -325,7 +373,7 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
     const seq = loadSeq;
     set((s) => ({ groupStatus: { ...s.groupStatus, [key]: "loading" } }));
     try {
-      const board = await api.board(key, current().targetRole?.id, undefined, undefined, 1);
+      const board = await readBoard(key, 1);
       if (seq !== loadSeq || !wantedGroups.has(key)) return stopLoading(key); // overtaken by a read of the board, or let go
       const lane = lanesFrom({ columns: board.columns.filter((c) => c.key === key) })[key];
       if (!lane) throw new Error(`the server sent no ${key} list`);
@@ -359,7 +407,7 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
     set((s) => ({ lanes: { ...s.lanes, [key]: { ...lane, loadingMore: true } } }));
     try {
       const page = lane.page + 1;
-      const board = await api.board(key, current().targetRole?.id, undefined, undefined, page);
+      const board = await readBoard(key, page);
       const col = board.columns.find((c) => c.key === key);
       set((s) => {
         const now = s.lanes[key];
@@ -441,7 +489,7 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
         status_label: ev.label ?? found.card.status_label,
         favorite: ev.favorite,
       };
-      set((s) => ({ lanes: favoritesFor(place(s.lanes, card, found.index >= 0 ? found.lane : null, !!s.targetRole, found.card.status), card) }));
+      set((s) => ({ lanes: favoritesFor(place(s.lanes, card, found.index >= 0 ? found.lane : null, isNarrowed(s), found.card.status), card) }));
       if (reread) refreshCard(ev.id);
     } else if (current().targetRole) {
       // Narrowed to one target role: a role this page does not hold may be another's, so only the counts it can trust
@@ -449,7 +497,24 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
     } else if ((toLane && current().lanes[toLane]) || ev.favorite) {
       void fetchCard(ev.id).then((card) => {
         if (!card || find(card.id)) return;
-        set((s) => ({ lanes: favoritesFor(place(s.lanes, card, null, false), card) }));
+        const hiding = current().hiddenEmployers;
+        if (!hiding.length) {
+          set((s) => ({ lanes: favoritesFor(place(s.lanes, card, null, false), card) }));
+          return;
+        }
+        // A hidden employer's role stays out of the lanes; starred, it is in Favorites, which hides no one.
+        if (hiding.includes(card.company)) {
+          set((s) => ({ lanes: favoritesFor(s.lanes, card) }));
+          return;
+        }
+        // The lanes' counts are their own while an employer is hidden (the server's are every employer's), so a role that
+        // comes into a lane is counted here, and the lane it left counts one fewer.
+        const left = ev.from ? laneOf(ev.from) : null;
+        set((s) => {
+          let lanes = place(s.lanes, card, null, true, ev.from);
+          if (left && left !== laneOf(card.status)) lanes = withLane(lanes, left, (cs) => cs, -1);
+          return { lanes: favoritesFor(lanes, card) };
+        });
       });
     }
     // A search's rows say the role's stage too.
@@ -502,8 +567,9 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
   function applyCounts(counts: LaneCounts): void {
     set((s) => {
       // The lanes' own totals follow the server's counts, so "Show more" knows what is left.
-      // Narrowed to one target role, the server's counts are every role's: the lanes keep their own.
-      if (s.targetRole) return { counts };
+      // Narrowed (to one target role, or without some employers), the server's counts are every role's: the lanes keep
+      // their own.
+      if (isNarrowed(s)) return { counts };
       const lanes: Record<string, Lane> = { ...s.lanes };
       for (const [key, n] of Object.entries(counts.lanes)) if (lanes[key]) lanes[key] = { ...lanes[key], count: n };
       for (const [key, n] of Object.entries(counts.groups)) if (lanes[key]) lanes[key] = { ...lanes[key], count: n };
@@ -700,6 +766,17 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
     }
   }
 
+  /** Leaves these employers' roles out of the lanes (none, for every employer), keeps the choice for the next visit
+   * and reads the lanes again. */
+  function setHiddenEmployers(names: string[]): void {
+    const next = [...new Set(names.filter(Boolean))];
+    const now = current().hiddenEmployers;
+    if (next.length === now.length && next.every((n) => now.includes(n))) return;
+    set({ hiddenEmployers: next });
+    kept.write(next);
+    if (life.users() > 0 || current().status !== "idle") void reload();
+  }
+
   /** Asks the writer for a packet, or a new version of one with the owner's words; the role is read again. */
   async function askPacket(id: string, feedback = ""): Promise<boolean> {
     setBusy(id, true);
@@ -826,6 +903,7 @@ export function createPipelineStore(opts: { api?: PipelineApi; openLive?: OpenLi
     launch,
     addRole,
     setTargetRole,
+    setHiddenEmployers,
     askPacket,
     savePacketFiles,
     addInterview: (roleId: string, body: InterviewInput) => interviewChange(roleId, () => api.addInterview(roleId, body)),

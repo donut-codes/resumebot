@@ -675,3 +675,71 @@ describe("the pipeline store, Launch in Browser's progress", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+// Hiding employers' roles from the lanes: the names go to the server with every read of the board, the choice is kept for
+// the next visit, and the lanes' counts are their own while it is on.
+describe("the lanes without some employers", () => {
+  function keeping(names: string[] = []) {
+    const kept = { read: vi.fn(() => names), write: vi.fn() };
+    let push: LiveHandler = () => {};
+    const read = vi.fn(async (): Promise<Board> => board());
+    const api = {
+      board: read,
+      favorites: vi.fn(async () => ({ key: FAVORITES, label: "Favorites", count: 0, cards: [] as BoardCard[] })),
+      roleRow: vi.fn(),
+      applyGoProgress: vi.fn(async () => ({ phase: "idle", total: 0, built: 0, opened: [], skipped: [], notes: [], done: true })),
+    } as unknown as PipelineApi;
+    const store = createPipelineStore({ api, kept, openLive: (onEvent) => ((push = onEvent), { close: vi.fn() }) });
+    return { store, read, kept, api, push: ((e, d) => push(e, d)) as LiveHandler };
+  }
+  async function ready(store: ReturnType<typeof keeping>["store"]) {
+    store.start();
+    await vi.waitFor(() => expect(store.getState().status).toBe("ready"));
+  }
+
+  it("reads the board again without the hidden employers, and keeps the choice", async () => {
+    const { store, read, kept } = keeping();
+    await ready(store);
+    expect(read).toHaveBeenLastCalledWith(undefined, undefined);
+    store.setHiddenEmployers(["Co a", "Co a", ""]);
+    expect(store.getState().hiddenEmployers).toEqual(["Co a"]);
+    expect(kept.write).toHaveBeenLastCalledWith(["Co a"]);
+    await vi.waitFor(() => expect(read).toHaveBeenLastCalledWith(undefined, undefined, undefined, undefined, undefined, ["Co a"]));
+    // The same employers again read nothing; none hidden reads every employer's roles again.
+    const reads = read.mock.calls.length;
+    store.setHiddenEmployers(["Co a"]);
+    expect(read.mock.calls.length).toBe(reads);
+    store.setHiddenEmployers([]);
+    expect(kept.write).toHaveBeenLastCalledWith([]);
+    await vi.waitFor(() => expect(read).toHaveBeenLastCalledWith(undefined, undefined));
+  });
+
+  it("starts without the employers kept from the last visit, and reads more of a list without them too", async () => {
+    const { store, read } = keeping(["Co x"]);
+    read.mockImplementation(async () => ({ ...board(), columns: [{ key: "second_impression", label: "Second Impression", count: 3, cards: [card("a", "second_impression")] }] }));
+    await ready(store);
+    expect(read).toHaveBeenCalledWith(undefined, undefined, undefined, undefined, undefined, ["Co x"]);
+    await store.loadMore("second_impression");
+    expect(read).toHaveBeenLastCalledWith("second_impression", undefined, undefined, undefined, 2, ["Co x"]);
+  });
+
+  it("keeps the lanes' own counts when the server says every employer's", async () => {
+    const { store, push } = keeping(["Co x"]);
+    await ready(store);
+    push("counts", counts({ second_impression: 40, ready_to_launch: 9 }));
+    expect(store.getState().lanes.second_impression.count).toBe(2);
+    expect(store.getState().counts?.lanes.second_impression).toBe(40);
+  });
+
+  it("leaves a hidden employer's new role out of its lane, and counts another employer's in", async () => {
+    const { store, push, api } = keeping(["Co x"]);
+    await ready(store);
+    const event = (id: string) => ({ id, title: null, company: null, from: null, to: "ready_to_launch", lane_to: "ready_to_launch", label: "Ready to Launch", closed_reason: null, reason: null, favorite: false, changed: ["new" as const] });
+    (api.roleRow as ReturnType<typeof vi.fn>).mockImplementation(async (id: string) => card(id, "ready_to_launch", { company: id === "x1" ? "Co x" : "Co y" }));
+    push("role", event("x1"));
+    push("role", event("y1"));
+    await vi.waitFor(() => expect(store.getState().lanes.ready_to_launch.cards.map((c) => c.id)).toContain("y1"));
+    expect(store.getState().lanes.ready_to_launch.cards.map((c) => c.id)).not.toContain("x1");
+    expect(store.getState().lanes.ready_to_launch.count).toBe(2);
+  });
+});

@@ -190,6 +190,34 @@ async def test_a_column_shows_a_page_and_can_be_read_whole(client, monkeypatch):
     assert (await client.get("/api/v1/board", params={"column": "wishes"})).status_code == 404
 
 
+def _of(company, slug, **extra):
+    made = role(slug, **extra)
+    made.company = company
+    return made
+
+
+async def test_the_board_without_some_employers_leaves_their_roles_out_counts_included(client):
+    await _add(
+        _of("Big Co", "b1", status="first_impression"), _of("Big Co", "b2", status="first_impression"),
+        _of("Big Co", "b3", status="applied"), _of("Other, Inc.", "o1", status="first_impression"),
+        _of("Small Co", "s1", status="first_impression"), _of("Small Co", "s2", status="applied"),
+    )
+    asked = [("without", "Big Co"), ("without", "Other, Inc.")]
+    cols = {c["key"]: c for c in (await client.get("/api/v1/board", params=asked)).json()["columns"]}
+    assert cols["first_impression"]["count"] == 1 and cols["applied"]["count"] == 1
+    assert {c["title"] for k in cols for c in cols[k]["cards"]} == {"Role s1", "Role s2"}
+
+    # One column asked for by its key, and a group's one list, leave them out too.
+    one = (await client.get("/api/v1/board", params=[*asked, ("column", "first_impression"), ("page", 1)])).json()
+    assert [c["title"] for c in one["columns"][0]["cards"]] == ["Role s1"] and one["columns"][0]["count"] == 1
+    ranked = (await client.get("/api/v1/board", params=[*asked, ("column", "ranked")])).json()["columns"][0]
+    assert [c["title"] for c in ranked["cards"]] == ["Role s1"] and ranked["count"] == 1
+
+    # Without the filter every role is there.
+    every = {c["key"]: c["count"] for c in (await client.get("/api/v1/board")).json()["columns"]}
+    assert every["first_impression"] == 4 and every["applied"] == 2
+
+
 async def test_a_role_filter_shows_only_the_roles_found_for_that_target_role_counts_included(client, monkeypatch):
     monkeypatch.setattr(role_row, "SHOWN", 2)
     await _add(

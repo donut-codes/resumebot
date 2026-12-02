@@ -90,12 +90,13 @@ function trailQs(opts?: TrailQuery): Record<string, string | number | undefined>
   return { filter: opts?.filter, before: opts?.before, limit: opts?.limit };
 }
 
-function qs(params?: Record<string, string | number | undefined>): string {
+function qs(params?: Record<string, string | number | string[] | undefined>): string {
   if (!params) return "";
-  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== "");
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && !v.length));
   if (!entries.length) return "";
   const usp = new URLSearchParams();
-  for (const [k, v] of entries) usp.set(k, String(v));
+  // A list is sent as the same name once for each of its values.
+  for (const [k, v] of entries) for (const one of Array.isArray(v) ? v : [v]) usp.append(k, String(one));
   return `?${usp.toString()}`;
 }
 
@@ -108,8 +109,8 @@ export const api = {
 
   /** Every column with its first cards; with a column key, that column whole; with a target role's id, only the roles
    * found for that role (counts included). */
-  board: (column?: string, role?: string, limit?: number, reason?: string, page?: number) =>
-    get<Board>(`/board${qs({ column, role, limit, reason, page })}`),
+  board: (column?: string, role?: string, limit?: number, reason?: string, page?: number, without?: string[]) =>
+    get<Board>(`/board${qs({ column, role, limit, reason, page, without })}`),
 
   /** Add a job by pasting its link: a posting (Landing Zone, or the Added links list until its page is read), put through the steps a scouted posting takes. A job
    * already on the pipeline answers with where it stands and `already`, and nothing is made. 422, in words, when the text is not a public web address. */

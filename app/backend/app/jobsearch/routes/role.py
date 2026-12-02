@@ -10,7 +10,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.db import ReadSession, Session
 from app.errors import Busy, DomainError
@@ -71,13 +71,17 @@ async def board_view(session: ReadSession, column: str | None = None,
                      limit: Annotated[int | None, Query(ge=1, le=5000)] = None,
                      reason: Annotated[str | None, Query(max_length=40)] = None,
                      page: Annotated[int | None, Query(ge=1)] = None,
-                     size: Annotated[int, Query(ge=1, le=200)] = role_row.PAGE_SIZE) -> dict:
+                     size: Annotated[int, Query(ge=1, le=200)] = role_row.PAGE_SIZE,
+                     without: Annotated[list[Annotated[str, StringConstraints(max_length=300)]] | None,
+                                        Query(max_length=100)] = None) -> dict:
     """Every column of the board with its first cards (`role_row.columns`); `column` for one column whole; `role` (a
-    target role's id) for only the roles found for that target role; `limit` how many cards Added links (the postings
-    waiting for the title check) holds; `reason` with column `closed`, the closed roles under that Closed reason;
-    `page` (from 1) with `column`, one page of `size` cards of that column, with the column's `page` and `pages`."""
+    target role's id) for only the roles found for that target role; `without` (once for each employer, its name as
+    the cards write it) for every role but those employers', counts included; `limit` how many cards Added links (the
+    postings waiting for the title check) holds; `reason` with column `closed`, the closed roles under that Closed
+    reason; `page` (from 1) with `column`, one page of `size` cards of that column, with the column's `page` and
+    `pages`."""
     return {"columns": await role_row.columns(session, settings.owner, column, target_role=role, reason=reason,
-                                              page=page, size=size, added_links=limit),
+                                              page=page, size=size, added_links=limit, without=without),
             "ended_reasons": ended.offered()}
 
 

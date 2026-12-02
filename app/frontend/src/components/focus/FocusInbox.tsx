@@ -44,6 +44,9 @@ export default function FocusInbox() {
   const details = usePipeline((s) => s.details);
   const went = usePipeline((s) => s.launch);
   const narrowed = usePipeline((s) => s.targetRole);
+  const hidden = usePipeline((s) => s.hiddenEmployers);
+  // The lanes hold only some of the roles: their own counts are the ones to show.
+  const partial = !!narrowed || hidden.length > 0;
   const target = route.targetRole;
 
   // The target role the address names narrows the lanes; set before the store starts, so the first read is narrowed.
@@ -74,8 +77,9 @@ export default function FocusInbox() {
     const out: Record<string, number> = {};
     for (const [k, l] of Object.entries(lanes)) out[k] = l.count;
     if (counts) {
-      // Narrowed to one target role, the lanes' own counts are the narrowed ones; the server's are every role's.
-      if (!narrowed) {
+      // Narrowed (to one target role, or without the hidden employers), the lanes' own counts are the narrowed ones; the
+      // server's are every role's.
+      if (!partial) {
         Object.assign(out, counts.lanes);
         out.closed = counts.closed_total;
       }
@@ -84,13 +88,23 @@ export default function FocusInbox() {
     // A group's count is the server's, else its list's, else the sum of its stages' (narrowed to one target role, the
     // stages' own).
     for (const [group, statuses] of Object.entries(GROUPS)) {
-      const said = counts && !narrowed ? counts.groups[group] : undefined;
+      const said = counts && !partial ? counts.groups[group] : undefined;
       out[group] = said ?? out[group] ?? statuses.reduce((n, status) => n + (out[status] ?? 0), 0);
     }
     return out;
-  }, [lanes, counts, narrowed]);
+  }, [lanes, counts, partial]);
   const labels = useMemo(() => Object.fromEntries(Object.values(lanes).map((l) => [l.key, l.label])), [lanes]);
   const hits = searching && search.result ? searchCounts(search.result.stages, search.result.items.filter((r) => r.favorite).length) : null;
+
+  // The employers a list's roles can be hidden by: those of the roles it shows now, the one with the most roles first.
+  // Favorites and a search hide no one.
+  const hides = !searching && stage !== FAVORITES;
+  const employers = useMemo(() => {
+    if (!hides) return [];
+    const seen = new Map<string, number>();
+    for (const r of rows) if (r.openable && r.company) seen.set(r.company, (seen.get(r.company) ?? 0) + 1);
+    return [...seen].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+  }, [hides, rows]);
 
   // The role open: the one the address names, else (with room for the pane) the first in the list.
   const firstOpenable = rows.find((r) => r.openable)?.id ?? null;
@@ -178,6 +192,31 @@ export default function FocusInbox() {
                 <CrossIcon className="fi-btn-icon" />
               </button>
             </p>
+          )}
+          {hides && (employers.length > 0 || hidden.length > 0) && (
+            <div className="fi-hide">
+              {employers.length > 0 && (
+                <label className="fi-hide-pick">
+                  <span className="fi-vh">Hide an employer&rsquo;s roles</span>
+                  <select value="" onChange={(e) => e.target.value && store.setHiddenEmployers([...hidden, e.target.value])}>
+                    <option value="">Hide an employer&hellip;</option>
+                    {employers.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {hidden.map((name) => (
+                <p key={name} className="fi-filter">
+                  <span>Hidden: {name}</span>
+                  <button type="button" className="fi-filter-off" aria-label={`Show ${name} again`} onClick={() => store.setHiddenEmployers(hidden.filter((h) => h !== name))}>
+                    <CrossIcon className="fi-btn-icon" />
+                  </button>
+                </p>
+              ))}
+            </div>
           )}
           <div className="fi-list-title">
             <h1>{heading}</h1>

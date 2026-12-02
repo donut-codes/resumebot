@@ -231,7 +231,7 @@ async def favorites(session: AsyncSession, owner: str) -> Column:
 
 async def columns(session: AsyncSession, owner: str, key: str | None = None, *, target_role: str | None = None,
                   reason: str | None = None, page: int | None = None, size: int | None = None,
-                  added_links: int | None = None) -> list[Column]:
+                  added_links: int | None = None, without: Collection[str] | None = None) -> list[Column]:
     """The board's columns, each with its cards.
 
     Without `key`: Added links, then each lane of `stages.LANES`, each a first load of `SHOWN` cards (Second
@@ -249,7 +249,8 @@ async def columns(session: AsyncSession, owner: str, key: str | None = None, *, 
     roles) keeps only the roles found for it, counts included; an id that is no target role has none, and Added links
     is then empty (a posting belongs to no target role until the analyst matches it). `reason`
     (`board.closed_reason_key`) keeps only the closed roles under that reason, and the Closed column's count is
-    theirs."""
+    theirs. `without` (employers' names, as a card's `company` writes them) leaves those employers' roles out of every
+    lane, counts included; Added links, whose postings are no roles yet, stays whole."""
     on = owner_today()
     group = dict(stages.GROUPS).get(key) if key else None
     lanes = [(key, group)] if key and group else [(k, s) for k, s in stages.LANES if key in (None, k)]
@@ -270,7 +271,7 @@ async def columns(session: AsyncSession, owner: str, key: str | None = None, *, 
             limit = step if paged else WHOLE_COLUMN if key else _shown(lane)
             offset = (page - 1) * step if paged and page else 0
             count, ids = await _lane_ids(session, owner, owner_facts, lane, statuses, limit, offset, target_role,
-                                         reason)
+                                         reason, without)
             plans.append((lane, count, ids))
         every = list(dict.fromkeys(i for _, _, ids in plans for i in ids))
         cards, asks = await _cards_and_asks(session, every)
@@ -403,12 +404,13 @@ async def _asks(session: AsyncSession, ids: list[uuid.UUID]) -> dict[uuid.UUID, 
 
 async def _lane_ids(session: AsyncSession, owner: str, owner_facts: _Facts, lane: str, statuses: tuple[str, ...],
                     limit: int, offset: int, target_role: str | None,
-                    reason: str | None) -> tuple[int, list[uuid.UUID]]:
+                    reason: str | None, without: Collection[str] | None = None) -> tuple[int, list[uuid.UUID]]:
     """One lane's count and its `limit` role ids from `offset`, in its order. The database puts the lane's roles in
     order and gives the page (`stored_order.page`: the number where the work is ahead, the age everywhere); the cards
     and facts of every lane's page are read together by `columns`."""
     where = (Opportunity.owner == owner, Opportunity.status.in_(statuses),
              *([Opportunity.target_role == target_role] if target_role else []),
+             *([Opportunity.company.not_in(sorted(set(without)))] if without else []),
              *([board.closed_reason_where(reason)] if lane == board.CLOSED and reason else []))
     count = await session.scalar(select(func.count()).select_from(Opportunity).where(*where)) or 0
     ids = await stored_order.page(session, where, queued=set(statuses) <= set(_QUEUED), on=owner_facts.on,

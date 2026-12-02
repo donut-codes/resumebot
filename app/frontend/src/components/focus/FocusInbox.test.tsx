@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import type { LiveHandler } from "../../api/live";
 import type { Board, BoardCard, RoleDetail } from "../../api/types/pipeline";
@@ -368,7 +368,8 @@ describe("whose copy the posting is", () => {
 });
 
 describe("qualification marks in the pane's posting", () => {
-  const lineOf = async (pane: HTMLElement, re: RegExp) => (await within(pane).findByText(re)).closest(".qmark-line")!.parentElement as HTMLElement;
+  // The line in the posting: its duties are listed above it too (Core work), without marks.
+  const lineOf = async (pane: HTMLElement, re: RegExp) => (await within(pane).findByText(re, { selector: ".fi-desc *" })).closest(".qmark-line")!.parentElement as HTMLElement;
 
   it("marks the matching lines in place, shows no unmatched item, no count and no added heading", async () => {
     setup({ role: vi.fn(async () => gradedDetail()) as unknown as PipelineApi["role"] });
@@ -656,3 +657,58 @@ describe("the check made when a role came into Ready to Launch", () => {
     expect(document.querySelector(".fi-row-check, .fi-launch-check")).toBeNull();
   });
 });
+
+// Hiding employers' roles from a list (the picker above its title), and the posting's duties near the top of a role.
+// Everything is made up.
+
+describe("hiding an employer's roles", () => {
+  afterEach(() => window.localStorage.clear());
+
+  it("picks an employer of the list, reads the lanes without it, names it, and shows it again", async () => {
+    const { api } = setup();
+    await screen.findByRole("heading", { level: 1, name: "Ready to Launch" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Hide an employer’s roles" }), { target: { value: "Co r1" } });
+    expect(await screen.findByText("Hidden: Co r1")).toBeInTheDocument();
+    await waitFor(() => expect(api.board).toHaveBeenLastCalledWith(undefined, undefined, undefined, undefined, undefined, ["Co r1"]));
+    fireEvent.click(screen.getByRole("button", { name: "Show Co r1 again" }));
+    await waitFor(() => expect(api.board).toHaveBeenLastCalledWith(undefined, undefined));
+    expect(screen.queryByText(/^Hidden:/)).toBeNull();
+  });
+
+  it("offers no employer to hide in Favorites or in a search, which show every employer", async () => {
+    setup({ search: vi.fn(async () => ({ q: "role", total: 0, items: [], stages: {} })) as unknown as PipelineApi["search"] });
+    await screen.findByRole("heading", { level: 1, name: "Ready to Launch" });
+    expect(screen.getByRole("combobox", { name: "Hide an employer’s roles" })).toBeInTheDocument();
+    fireEvent.click(within(rail()).getByRole("button", { name: /^Favorites/ }));
+    expect(screen.queryByRole("combobox", { name: "Hide an employer’s roles" })).toBeNull();
+  });
+});
+
+describe("the posting's duties near the top of a role", () => {
+  const withPosting = (description: string) => vi.fn(async () => {
+    const d = detail(READY);
+    return { ...d, role: { ...d.role, description }, summary: { company: "Makes billing tools.", role: "Runs delivery.", why: "Remote." } };
+  }) as unknown as PipelineApi["role"];
+
+  it("lists them as Core work under the facts, above the summary and the posting, under the posting's own heading", async () => {
+    setup({ role: withPosting("About the role: We run projects.\n\nWhat you'll do:\n- Chair the planning meeting\n- Own the roadmap\n\nQualifications:\n- Six years in a project office") });
+    const pane = await screen.findByRole("region", { name: "Role" });
+    const core = await within(pane).findByRole("region", { name: "Core work" });
+    expect(within(core).getByText("What you'll do")).toBeInTheDocument();
+    expect(within(core).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Chair the planning meeting", "Own the roadmap"]);
+    const after = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after(pane.querySelector(".fi-facts")!, core)).toBe(true);
+    expect(after(core, within(pane).getByRole("region", { name: "Summary" }))).toBe(true);
+    // The posting still holds them in their place.
+    expect(after(core, pane.querySelector(".fi-desc")!)).toBe(true);
+    expect(pane.querySelector(".fi-desc")).toHaveTextContent("- Chair the planning meeting");
+  });
+
+  it("shows none for a posting that names no duties", async () => {
+    setup();
+    const pane = await screen.findByRole("region", { name: "Role" });
+    expect(await within(pane).findByText("First part.")).toBeInTheDocument();
+    expect(within(pane).queryByRole("region", { name: "Core work" })).toBeNull();
+  });
+});
+

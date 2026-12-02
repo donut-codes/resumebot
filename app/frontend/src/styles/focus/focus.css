@@ -295,6 +295,11 @@
 .fi-summary { margin-block-start: var(--fi-s8); }
 .fi-summary p { margin: 0 0 var(--fi-s3); color: var(--fi-ink); line-height: var(--fi-leading); }
 .fi-summary b { display: block; font-size: var(--fi-size-s); color: var(--fi-faint); font-weight: var(--fi-weight-semi); }
+/* The posting's duties, straight under the facts. */
+.fi-core { margin-block-start: var(--fi-s8); }
+.fi-core ul { margin: 0; padding: var(--fi-s6) var(--fi-s8) var(--fi-s6) calc(var(--fi-s8) + var(--fi-s7)); background: var(--fi-surface); border-radius: var(--fi-r-xl); box-shadow: var(--fi-ring); }
+.fi-core li { margin: 0 0 var(--fi-s2); max-inline-size: 70ch; line-height: var(--fi-leading); }
+.fi-core li:last-child { margin-block-end: 0; }
 .fi-sec h3 { margin: 0 0 var(--fi-s4); font-size: var(--fi-size-l); font-weight: var(--fi-weight-heavy); display: flex; gap: var(--fi-s5); align-items: baseline; }
 .fi-sec h3 span { font-size: var(--fi-size-m); font-weight: var(--fi-weight-mid); color: var(--fi-soft); }
 .fi-checks { list-style: none; margin: 0; padding: 0; background: var(--fi-surface); border-radius: var(--fi-r-xl); box-shadow: var(--fi-ring); }
@@ -323,6 +328,12 @@
 .fi-filter { margin: 0; display: inline-flex; align-items: center; gap: var(--fi-s2); justify-self: start; padding: var(--fi-s1) var(--fi-s1) var(--fi-s1) var(--fi-s6); border-radius: var(--fi-r-pill); background: var(--fi-blue-wash); color: var(--fi-blue-text); font-weight: var(--fi-weight-semi); font-size: var(--fi-size-m); }
 .fi-filter-off { display: grid; place-items: center; inline-size: 32px; block-size: 32px; border: 0; border-radius: var(--fi-r-pill); background: none; color: inherit; cursor: pointer; }
 .fi-filter-off:hover { background: var(--fi-surface); }
+
+/* Hiding employers' roles from the lists: the picker, then each hidden employer with its way back. */
+.fi-hide { display: flex; flex-wrap: wrap; gap: var(--fi-s4); align-items: center; }
+.fi-hide-pick select { min-block-size: var(--fi-target); max-inline-size: 100%; padding: 0 var(--fi-s6); border: 1px solid var(--fi-line); border-radius: var(--fi-r-pill); background: var(--fi-surface); color: var(--fi-ink); font: inherit; font-size: var(--fi-size-m); cursor: pointer; }
+.fi-hide-pick select:hover { border-color: var(--fi-field); }
+.fi-hide-pick select:focus-visible { outline: none; border-color: var(--fi-blue); box-shadow: 0 0 0 3px var(--fi-focus-halo); }
 
 /* The packet: its versions, downloads, the document itself, and asking for changes. */
 .fi-card { background: var(--fi-surface); border-radius: var(--fi-r-xl); box-shadow: var(--fi-ring); padding: var(--fi-s7) var(--fi-s8); }

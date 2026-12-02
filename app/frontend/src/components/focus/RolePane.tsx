@@ -1,4 +1,6 @@
+import { useMemo } from "react";
 import type { BoardCard, EndedReason, InterviewInput, RoleDetail, RoleSummary, ScoredAsk } from "../../api/types/pipeline";
+import { coreWork } from "../../lib/coreWork";
 import { dateTimeInWords } from "../../lib/dates";
 import { formatCount, formatDollars } from "../../lib/format";
 import { safeHref } from "../../lib/links";
@@ -100,11 +102,28 @@ function Summary({ summary }: { summary: RoleSummary }) {
   );
 }
 
+/** What the job is day to day, near the top so a role can be judged without reading down to the posting: the duties as
+ * the posting lists them (`coreWork`), its own heading beside ours. The posting below still holds them in their place. */
+function CoreWork({ heading, items }: { heading: string; items: string[] }) {
+  return (
+    <section className="fi-sec fi-core" aria-label="Core work">
+      <h3>
+        Core work <span>{heading}</span>
+      </h3>
+      <ul>
+        {items.map((item, i) => <li key={i}>{item}</li>)}
+      </ul>
+    </section>
+  );
+}
+
 /** The role, open beside the list: who and where, its stage, its pay and ask, why it fits, its hard passes, the posting
  * and its history. On a phone it is a page of its own, with the way back to the list. */
 export default function RolePane({ card, detail, endedReasons, busy, backLabel, onBack, onStar, onMove, onClose, onMoveBack, onAskPacket, onSavePacketFiles, onAddInterview, onEditInterview, onRemoveInterview, onPrepareInterview, onRefresh, onCorrect }: Props) {
   const data = detail?.data ?? null;
   const role: BoardCard | null = data?.role ?? card;
+  const description = data?.role.description ?? null;
+  const work = useMemo(() => (description ? coreWork(description) : null), [description]);
   if (!role) {
     return (
       <section className="fi-pane" aria-label="Role">
@@ -202,6 +221,8 @@ export default function RolePane({ card, detail, endedReasons, busy, backLabel, 
         )}
 
         <Facts role={role} detail={data} />
+
+        {work && <CoreWork heading={work.heading} items={work.items} />}
 
         {data?.summary && <Summary summary={data.summary} />}
 
